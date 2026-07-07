@@ -1,0 +1,58 @@
+-- ============================================================
+-- 05_dotnet_dapper_queries.sql
+-- NHIỆM VỤ:   Hướng dẫn query cho tầng .NET/Dapper (deliverable cuối
+--             trong đề bài) — SELECT top-N gợi ý theo product_id, theo
+--             cả giỏ hàng, và fallback khi cold-start.
+-- INPUT:      Bảng product_associations đã có dữ liệu (từ file 03).
+-- OUTPUT:     Không tạo gì trong DB — tài liệu tham khảo (query mẫu +
+--             C#/Dapper) để đưa cho team backend.
+-- PHỤ THUỘC:  Cần 03 chạy xong để query mẫu có dữ liệu thật mà test.
+-- TRẠNG THÁI: active
+-- ============================================================
+
+-- 1) Gợi ý cho 1 product_id (khi khách xem 1 sản phẩm)
+--    SELECT related_product_id, lift, confidence, support_order_count
+--    FROM product_associations
+--    WHERE product_id = @ProductId
+--    ORDER BY lift DESC
+--    LIMIT 5;
+--
+-- C# / Dapper:
+--   var sql = @"SELECT related_product_id, lift, confidence, support_order_count
+--               FROM product_associations
+--               WHERE product_id = @ProductId
+--               ORDER BY lift DESC
+--               LIMIT @TopN";
+--   var suggestions = await connection.QueryAsync<ProductAssociationDto>(
+--       sql, new { ProductId = productId, TopN = 5 });
+
+-- 2) Gợi ý cho CẢ GIỎ HÀNG (nhiều product_id), gộp và rank lại, loại
+--    sản phẩm đã có sẵn trong giỏ
+--    SELECT related_product_id, MAX(lift) AS best_lift
+--    FROM product_associations
+--    WHERE product_id = ANY(@ProductIds)
+--      AND related_product_id <> ALL(@ProductIds)
+--    GROUP BY related_product_id
+--    ORDER BY best_lift DESC
+--    LIMIT 5;
+--
+-- C# / Dapper:
+--   var sql = @"SELECT related_product_id, MAX(lift) AS best_lift
+--               FROM product_associations
+--               WHERE product_id = ANY(@ProductIds)
+--                 AND related_product_id <> ALL(@ProductIds)
+--               GROUP BY related_product_id
+--               ORDER BY best_lift DESC
+--               LIMIT @TopN";
+--   var suggestions = await connection.QueryAsync<CartSuggestionDto>(
+--       sql, new { ProductIds = cartProductIds, TopN = 5 });
+
+-- 3) Cold-start: product_id chưa có association nào (sản phẩm mới, hoặc
+--    dưới ngưỡng min support) -> fallback về baseline top bán chạy.
+--    Áp dụng ở tầng .NET: nếu query (1) trả về rỗng thì gọi query này:
+--    SELECT product_id, COUNT(DISTINCT order_id) AS order_count
+--    FROM order_items
+--    GROUP BY product_id
+--    ORDER BY order_count DESC
+--    LIMIT 5;
+--    (khuyến nghị: cache sẵn kết quả này, không tính lại mỗi request)
