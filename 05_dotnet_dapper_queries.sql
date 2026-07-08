@@ -11,41 +11,67 @@
 -- ============================================================
 
 -- 1) Gợi ý cho 1 product_id (khi khách xem 1 sản phẩm)
---    SELECT related_product_id, lift, confidence, support_order_count
+--    Ranking dùng:
+--      ranking_score = score * confidence * LN(support_order_count + 1)
+--    để cân bằng lift, xác suất mua kèm, và độ tin cậy từ support.
+--
+--    SELECT related_product_id,
+--           score,
+--           confidence,
+--           support_order_count,
+--           ROUND((score * confidence * LN(support_order_count + 1))::numeric, 4) AS ranking_score
 --    FROM product_associations
 --    WHERE product_id = @ProductId
---    ORDER BY lift DESC
---    LIMIT 5;
+--      AND confidence >= @MinConfidence
+--    ORDER BY ranking_score DESC, score DESC, confidence DESC, support_order_count DESC
+--    LIMIT @TopN;
 --
 -- C# / Dapper:
---   var sql = @"SELECT related_product_id, lift, confidence, support_order_count
+--   var sql = @"SELECT related_product_id,
+--                      score,
+--                      confidence,
+--                      support_order_count,
+--                      ROUND((score * confidence * LN(support_order_count + 1))::numeric, 4) AS ranking_score
 --               FROM product_associations
 --               WHERE product_id = @ProductId
---               ORDER BY lift DESC
+--                 AND confidence >= @MinConfidence
+--               ORDER BY ranking_score DESC, score DESC, confidence DESC, support_order_count DESC
 --               LIMIT @TopN";
 --   var suggestions = await connection.QueryAsync<ProductAssociationDto>(
---       sql, new { ProductId = productId, TopN = 5 });
+--       sql, new { ProductId = productId, MinConfidence = minConfidence, TopN = 5 });
 
 -- 2) Gợi ý cho CẢ GIỎ HÀNG (nhiều product_id), gộp và rank lại, loại
 --    sản phẩm đã có sẵn trong giỏ
---    SELECT related_product_id, MAX(lift) AS best_lift
+--    SELECT related_product_id,
+--           MAX(score * confidence * LN(support_order_count + 1)) AS best_ranking_score,
+--           MAX(score) AS best_score,
+--           MAX(confidence) AS best_confidence,
+--           MAX(support_order_count) AS best_support_order_count
 --    FROM product_associations
 --    WHERE product_id = ANY(@ProductIds)
 --      AND related_product_id <> ALL(@ProductIds)
+--      AND confidence >= @MinConfidence
 --    GROUP BY related_product_id
---    ORDER BY best_lift DESC
---    LIMIT 5;
+--    ORDER BY best_ranking_score DESC, best_score DESC,
+--             best_confidence DESC, best_support_order_count DESC
+--    LIMIT @TopN;
 --
 -- C# / Dapper:
---   var sql = @"SELECT related_product_id, MAX(lift) AS best_lift
+--   var sql = @"SELECT related_product_id,
+--                      MAX(score * confidence * LN(support_order_count + 1)) AS best_ranking_score,
+--                      MAX(score) AS best_score,
+--                      MAX(confidence) AS best_confidence,
+--                      MAX(support_order_count) AS best_support_order_count
 --               FROM product_associations
 --               WHERE product_id = ANY(@ProductIds)
 --                 AND related_product_id <> ALL(@ProductIds)
+--                 AND confidence >= @MinConfidence
 --               GROUP BY related_product_id
---               ORDER BY best_lift DESC
+--               ORDER BY best_ranking_score DESC, best_score DESC,
+--                        best_confidence DESC, best_support_order_count DESC
 --               LIMIT @TopN";
 --   var suggestions = await connection.QueryAsync<CartSuggestionDto>(
---       sql, new { ProductIds = cartProductIds, TopN = 5 });
+--       sql, new { ProductIds = cartProductIds, MinConfidence = minConfidence, TopN = 5 });
 
 -- 3) Cold-start: product_id chưa có association nào (sản phẩm mới, hoặc
 --    dưới ngưỡng min support) -> fallback về baseline top bán chạy.
@@ -56,3 +82,65 @@
 --    ORDER BY order_count DESC
 --    LIMIT 5;
 --    (khuyến nghị: cache sẵn kết quả này, không tính lại mỗi request)
+
+-- 4) Hangfire refresh job: gọi stored procedure đã tạo trong file 03.
+--    SQL:
+--    CALL refresh_product_associations(@WindowMonths, @MinSupport, @MinConfidence);
+--
+-- C# / Dapper:
+--   public async Task RefreshProductAssociationsAsync(
+--       IDbConnection connection,
+--       int windowMonths = 18,
+--       int minSupport = 30,
+--       decimal minConfidence = 0.10m)
+--   {
+--       await connection.ExecuteAsync(
+--           "CALL refresh_product_associations(@WindowMonths, @MinSupport, @MinConfidence)",
+--           new { WindowMonths = windowMonths, MinSupport = minSupport, MinConfidence = minConfidence });
+--   }
+--
+-- Hangfire:
+--   RecurringJob.AddOrUpdate(
+--       "refresh-product-associations",
+--       () => recommendationJob.RefreshProductAssociationsAsync(18, 30, 0.10m),
+--       Cron.Daily);
+--
+-- Lưu ý:
+-- - 30/0.10 chỉ là ví dụ. Khi có dữ liệu thật, thay bằng min_support và
+--   min_confidence thắng từ 04_evaluation_hitrate.sql.
+-- - Query production nên chạy trong schema chứa product_associations thật.
+
+-- 5) Output mới theo từng khách hàng (customer-level cross-sell).
+--    Sau khi chạy 06_customer_cross_sell_outputs.sql, backend có thể lấy:
+--
+--    5a. Sản phẩm khách hàng thường mua / ít mua
+--    SELECT product_id, product_name, purchase_segment,
+--           order_count, total_quantity, gross_revenue,
+--           first_bought_at, last_bought_at, purchase_rank
+--    FROM customer_product_segments
+--    WHERE customer_id = @CustomerId
+--    ORDER BY
+--        CASE purchase_segment
+--            WHEN 'frequently_bought' THEN 1
+--            WHEN 'rarely_bought' THEN 2
+--            ELSE 3
+--        END,
+--        purchase_rank
+--    LIMIT @TopN;
+--
+--    5b. Top-N recommendation để tăng cross-sell cho khách hàng đó
+--    SELECT recommended_product_id,
+--           recommended_product_name,
+--           recommendation_score,
+--           recommendation_type,
+--           reason_product_id,
+--           reason_product_name,
+--           association_score,
+--           confidence,
+--           support_order_count,
+--           existing_order_count,
+--           existing_purchase_segment
+--    FROM customer_recommendations
+--    WHERE customer_id = @CustomerId
+--    ORDER BY recommendation_rank
+--    LIMIT @TopN;

@@ -14,6 +14,14 @@
 --   order_items(order_id, product_id, quantity, ...)
 -- ============================================================
 
+-- Đếm tổng số đơn.
+-- Đếm tổng số sản phẩm.
+-- Đếm tổng số clinic.
+-- Xem phân bố số sản phẩm trên mỗi đơn.
+-- Tính tỷ lệ đơn chỉ có 1 sản phẩm.
+-- Lấy top sản phẩm bán chạy.
+-- Xác định khoảng thời gian dữ liệu và gợi ý cutoff train/test.
+
 -- 1. Quy mô dữ liệu tổng quan
 SELECT
     (SELECT COUNT(*) FROM orders)                          AS total_orders,
@@ -64,5 +72,8 @@ SELECT
     MIN(created_at) AS first_order_at,
     MAX(created_at) AS last_order_at,
     -- gợi ý mốc cutoff = mốc 80% thời gian (train 80%, test 20% gần nhất)
-    PERCENTILE_CONT(0.8) WITHIN GROUP (ORDER BY created_at) AS suggested_cutoff_80pct
+    TO_TIMESTAMP(
+        PERCENTILE_CONT(0.8) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM created_at))
+    ) AS suggested_cutoff_80pct
 FROM orders;
+

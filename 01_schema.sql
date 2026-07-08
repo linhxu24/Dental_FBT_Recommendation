@@ -10,6 +10,13 @@
 -- TRẠNG THÁI: active
 -- ============================================================
 
+-- product_id: sản phẩm khách đang xem/thêm vào giỏ.
+-- related_product_id: sản phẩm được gợi ý mua kèm.
+-- score: lift, dùng để rank.
+-- confidence: xác suất mua sản phẩm gợi ý khi đã mua sản phẩm đầu vào.
+-- support_order_count: số đơn chứa cả 2 sản phẩm.
+-- updated_at: thời điểm refresh.
+
 CREATE TABLE IF NOT EXISTS product_associations (
     product_id           INT NOT NULL,
     related_product_id   INT NOT NULL,

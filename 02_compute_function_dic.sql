@@ -19,6 +19,15 @@
 -- thay đổi hiệu năng, không thay đổi kết quả/con số trong báo cáo.
 -- ============================================================
 
+-- Lấy đơn trong khoảng thời gian p_start_date đến p_end_date.
+-- Loại đơn chỉ có 1 sản phẩm.
+-- Tạo basket (order_id, product_id) duy nhất.
+-- Đếm số đơn chứa từng sản phẩm.
+-- Loại sản phẩm có support nhỏ hơn p_min_support.
+-- Self-join basket để tạo cặp sản phẩm A -> B.
+-- Loại cặp có support nhỏ hơn p_min_support.
+-- Tính:support(A,B), confidence(A -> B), score = lift(A -> B)
+
 CREATE OR REPLACE FUNCTION calc_product_associations(
     p_start_date  TIMESTAMPTZ,
     p_end_date    TIMESTAMPTZ,
