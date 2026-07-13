@@ -1,0 +1,19 @@
+.DS_Store
+**/.DS_Store
+**/__pycache__/
+**/.pytest_cache/
+*.pyc
+*.log
+tmp/
+data/
+output/
+report/
+**/artifacts/
+
+# Company event export contains customer/fingerprint metadata and must be
+# transferred through approved internal storage, not GitHub.
+data/data-view-addtocard-purchase.csv
+data/data-view-addtocard-purchase.csv.zip
+
+# Generated evaluation output is reproducible and should remain local.
+output/evaluation/company_event_replay/
